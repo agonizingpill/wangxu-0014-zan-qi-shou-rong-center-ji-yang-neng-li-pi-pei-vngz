@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends
 
 from core.access import allow
 from core.db import transaction
-from domain import intake
+from domain import home_changes, intake
 
 router = APIRouter(prefix="/animals", tags=["Animal intake"])
 
@@ -23,4 +23,6 @@ def arrive(entry: intake.Arrival, _actor=Depends(allow("admin", "operator"))):
 @router.get("/{code}")
 def detail(code: str, _actor=Depends(allow())):
     with transaction() as conn:
-        return intake.find(conn, code)
+        animal = intake.find(conn, code)
+        animal["destination"] = home_changes.animal_destination(conn, code)
+        return animal

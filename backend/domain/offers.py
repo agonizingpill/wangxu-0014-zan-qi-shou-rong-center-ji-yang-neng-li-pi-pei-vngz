@@ -30,12 +30,16 @@ def create(conn, offer, coordinator):
     animal = intake.find(conn, offer.animal, lock=True)
     if animal["status"] != "available":
         raise DomainError(409, "Animal already has a placement")
-    home = homes.find(conn, offer.home)
+    # Lock the home row so a concurrent profile revision cannot change capabilities
+    # between the eligibility check and the placement insert.
+    home = homes.find(conn, offer.home, lock=True)
     eligibility.require_eligible(animal, home)
     reviews.require_recommendation(conn, offer.review, offer.animal, offer.home)
+    home_version = homes.latest_version_number(conn, offer.home)
     return conn.execute(
-        "INSERT INTO placements(animal,home,review,offered_by) VALUES (%s,%s,%s,%s) RETURNING *",
-        (offer.animal, offer.home, offer.review, coordinator),
+        "INSERT INTO placements(animal,home,review,offered_by,home_version) "
+        "VALUES (%s,%s,%s,%s,%s) RETURNING *",
+        (offer.animal, offer.home, offer.review, coordinator, home_version or None),
     ).fetchone()
 
 

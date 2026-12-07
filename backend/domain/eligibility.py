@@ -2,7 +2,8 @@
 from core.errors import DomainError
 
 
-def incompatibilities(animal, home):
+def capability_reasons(animal, home):
+    """Species, weight, quiet-period and isolation hard constraints."""
     reasons = []
     if not home["active"]:
         reasons.append("home inactive")
@@ -14,8 +15,18 @@ def incompatibilities(animal, home):
         reasons.append("quiet period too short")
     if animal["needs_isolation"] and not home["isolation_room"]:
         reasons.append("isolation room required")
+    return reasons
+
+
+def capacity_reasons(home):
     if home["occupied"] >= home["capacity"]:
-        reasons.append("capacity exhausted")
+        return ["capacity exhausted"]
+    return []
+
+
+def incompatibilities(animal, home):
+    reasons = capability_reasons(animal, home)
+    reasons.extend(capacity_reasons(home))
     return reasons
 
 

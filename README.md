@@ -30,6 +30,29 @@ docker compose down -v --remove-orphans
 6. 10:20 现场两方核对笼封 `CRATE-009`，登记 `CENTER-A` 和 `QIN-HOME`，动物转寄养。
 7. 16:30 若家庭归还动物，由管理员以现场描述登记退还，释放该家庭名额。另一个尚未获接受的邀约可重新登记回执。
 
+## 家庭改档与旧承诺去向
+
+协调员（`operator`/`admin`）可在家庭名册上下调能力：`max_weight_kg`（可接体重上限）、`quiet_days`（安静天数）、`isolation_room`（是否有隔离间）、`capacity`（床位数）。改档以不可变版本链记录在 `home_profile_versions`，每次有效改档追加一个递增 `version`：
+
+```sh
+curl -X PATCH http://127.0.0.1:18433/homes/HOME-QIN \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: qin-revise-20261207-01' \
+  -d '{"max_weight_kg": 7, "quiet_days": 6, "isolation_room": false, "capacity": 1, "reason": "配额收紧"}'
+```
+
+同一改档重试不会重复生成版本：携带相同 `Idempotency-Key`（或请求体 `idempotency_key`）的重试原样返回首个版本；不带键但目标能力与当前档案一致的重复提交返回最新版本。`GET /homes/{code}/versions` 可查版本链，`GET /homes` 与 `GET /homes/{code}` 附带当前 `version` 和 `destinations`。也提供 `POST /homes/{code}/revisions`（以及 `/revise`、`/change`、`/profile`、`/adjust`、裸 `POST /homes/{code}`）等同义入口。
+
+改档与新适配并发时，匹配评估先锁定家庭行再读取最新能力，因此改档提交后新发起的适配只会按新能力产出候选与排除理由（`match_reviews.recommendations` 中每条记录带 `profile_version`）；发起邀约时还会按当前能力再校验一次。
+
+既有动物按三类落定明确去向，且改档从不删除或改写 `handoff_receipts`：
+
+- 已交接入住（`handed_over`，动物 `fostered`）的动物留原家，仍计入占用，交接凭证与时间线不变。
+- 已确认未交接（`accepted`，动物 `reserved`）的旧承诺，默认按 `grandfather` 策略保留在原家（`commitment_state='grandfathered'`、`destination_home` 为原家），仍可正常交接；改档响应的 `commitments` 逐条给出 `decision`、兼容情况与排除理由。
+- 可在改档请求中带 `"policy": "release_incompatible"`（自动释放与新能力冲突或超出新床位的承诺，床位超额优先释放最新承诺、已入住动物不释放），或用 `decisions` 逐条指定；也可事后调用 `POST /placements/{id}/resolve`（`{"decision":"keep"|"release"}`，另有 `/keep`、`/release`、`/cancel` 别名）。释放后邀约置为 `cancelled`、动物回到 `available`，可重新发起适配并落到新家庭。
+
+`GET /placements`（适配清单，支持 `?animal=&home=&status=`）、`GET /homes`（名册含 `destinations`）与 `GET /animals/{code}`（含 `destination`）对同一只动物返回一致的当前去向 `destination_home`。
+
 ## 匹配与数据
 
 40 条猫与 40 条狗的独立合成历史样本。按物种拟合固定随机种子 29 的三层决策树。输入为重量与上限之比、安静天数余量和隔离条件；输出是所在叶的完成比例，按概率降序、家庭代码升序。预测之前应用物种、体重、安静环境、隔离和容量的硬约束。每种历史需要至少 18 条且正负结果各不少于 4 条。输出保留候选、排除理由、样本数和树深。模型仅用于演示历史交接排序。
@@ -54,10 +77,11 @@ docker compose down -v --remove-orphans
 │   │   ├── ranker.py        利用历史结果为寄养候选排序
 │   │   ├── offers.py        管理寄养邀约与答复
 │   │   ├── custody.py       记录寄养交接和归还凭证
+│   │   ├── home_changes.py  家庭改档版本链、幂等重试与旧承诺去向处置
 │   │   ├── tasks.py         为 worker 注册本项目的异步任务
 │   │   └── seed.py          准备业务演示数据
-│   ├── migrations/          按编号执行的 PostgreSQL 迁移，覆盖动物和家庭档案、寄养邀约及交接
-│   │   └── 001_core.sql     创建账号、审计事件和任务队列表
+│   ├── migrations/          按编号执行的 PostgreSQL 迁移，覆盖动物和家庭档案、寄养邀约、交接与改档版本
+│   │   └── 001_core.sql     创建账号、审计事件和任务队列表（010 入所/家庭、020 邀约、030 交接、040 改档版本与去向）
 │   └── scripts/             演示环境初始化命令
 │       └── seed_demo.py     初始化演示账号并导入业务样例
 ├── gateway/                 Nginx 网关配置
